@@ -557,6 +557,7 @@ ColumnFamilyData::ColumnFamilyData(
       prev_(nullptr),
       log_number_(0),
       column_family_set_(column_family_set),
+      write_stall_start_time_(0),
       queued_for_flush_(false),
       queued_for_compaction_(false),
       prev_compaction_needed_bytes_(0),
@@ -956,6 +957,40 @@ ColumnFamilyData::GetWriteStallConditionAndCause(
   return {WriteStallCondition::kNormal, WriteStallCause::kNone};
 }
 
+void ColumnFamilyData::RecordWriteStallTime(uint64_t elapsed_micros) {
+  // Determine which stat to update based on cause and condition
+  InternalStats::InternalCFStatsType stat_type =
+      InternalStats::INTERNAL_CF_STATS_ENUM_MAX;
+
+  if (write_stall_condition_ == WriteStallCondition::kStopped) {
+    if (write_stall_cause_ == WriteStallCause::kMemtableLimit) {
+      stat_type = InternalStats::MEMTABLE_LIMIT_STOPS_MICROS;
+    } else if (write_stall_cause_ == WriteStallCause::kL0FileCountLimit) {
+      stat_type = InternalStats::L0_FILE_COUNT_LIMIT_STOPS_MICROS;
+    } else if (write_stall_cause_ == WriteStallCause::kPendingCompactionBytes) {
+      stat_type = InternalStats::PENDING_COMPACTION_BYTES_LIMIT_STOPS_MICROS;
+    }
+  } else if (write_stall_condition_ == WriteStallCondition::kDelayed) {
+    if (write_stall_cause_ == WriteStallCause::kMemtableLimit) {
+      stat_type = InternalStats::MEMTABLE_LIMIT_DELAYS_MICROS;
+    } else if (write_stall_cause_ == WriteStallCause::kL0FileCountLimit) {
+      stat_type = InternalStats::L0_FILE_COUNT_LIMIT_DELAYS_MICROS;
+    } else if (write_stall_cause_ == WriteStallCause::kPendingCompactionBytes) {
+      stat_type = InternalStats::PENDING_COMPACTION_BYTES_LIMIT_DELAYS_MICROS;
+    }
+  }
+
+  if (stat_type != InternalStats::INTERNAL_CF_STATS_ENUM_MAX) {
+    internal_stats_->AddCFStats(stat_type, elapsed_micros);
+  }
+
+  // Reset stall tracking
+  write_stall_start_time_ = 0;
+  write_stall_cause_ = WriteStallCause::kNone;
+  write_stall_condition_ = WriteStallCondition::kNormal;
+}
+
+
 WriteStallCondition ColumnFamilyData::RecalculateWriteStallConditions(
     const MutableCFOptions& mutable_cf_options) {
   auto write_stall_condition = WriteStallCondition::kNormal;
@@ -964,7 +999,11 @@ WriteStallCondition ColumnFamilyData::RecalculateWriteStallConditions(
     auto write_controller = column_family_set_->write_controller_;
     uint64_t compaction_needed_bytes =
         vstorage->estimated_compaction_needed_bytes();
-
+    
+    if (write_controller_token_ && write_stall_start_time_ > 0) {
+      uint64_t elapsed_micros = ioptions_.clock->NowMicros() - write_stall_start_time_;
+      RecordWriteStallTime(elapsed_micros);
+    }
     auto write_stall_condition_and_cause = GetWriteStallConditionAndCause(
         imm()->NumNotFlushed(), vstorage->l0_delay_trigger_count(),
         vstorage->estimated_compaction_needed_bytes(), mutable_cf_options,
@@ -978,6 +1017,9 @@ WriteStallCondition ColumnFamilyData::RecalculateWriteStallConditions(
     if (write_stall_condition == WriteStallCondition::kStopped &&
         write_stall_cause == WriteStallCause::kMemtableLimit) {
       write_controller_token_ = write_controller->GetStopToken();
+      write_stall_start_time_=ioptions_.clock->NowMicros();
+      write_stall_cause_=write_stall_cause;
+      write_stall_condition_=write_stall_condition;
       internal_stats_->AddCFStats(InternalStats::MEMTABLE_LIMIT_STOPS, 1);
       ROCKS_LOG_WARN(
           ioptions_.logger,
@@ -988,6 +1030,9 @@ WriteStallCondition ColumnFamilyData::RecalculateWriteStallConditions(
     } else if (write_stall_condition == WriteStallCondition::kStopped &&
                write_stall_cause == WriteStallCause::kL0FileCountLimit) {
       write_controller_token_ = write_controller->GetStopToken();
+      write_stall_start_time_=ioptions_.clock->NowMicros();
+      write_stall_cause_=write_stall_cause;
+      write_stall_condition_=write_stall_condition;
       internal_stats_->AddCFStats(InternalStats::L0_FILE_COUNT_LIMIT_STOPS, 1);
       if (compaction_picker_->IsLevel0CompactionInProgress()) {
         internal_stats_->AddCFStats(
@@ -1000,6 +1045,9 @@ WriteStallCondition ColumnFamilyData::RecalculateWriteStallConditions(
     } else if (write_stall_condition == WriteStallCondition::kStopped &&
                write_stall_cause == WriteStallCause::kPendingCompactionBytes) {
       write_controller_token_ = write_controller->GetStopToken();
+      write_stall_start_time_=ioptions_.clock->NowMicros();
+      write_stall_cause_=write_stall_cause;
+      write_stall_condition_=write_stall_condition;
       internal_stats_->AddCFStats(
           InternalStats::PENDING_COMPACTION_BYTES_LIMIT_STOPS, 1);
       ROCKS_LOG_WARN(
@@ -1014,6 +1062,9 @@ WriteStallCondition ColumnFamilyData::RecalculateWriteStallConditions(
                      prev_compaction_needed_bytes_, was_stopped,
                      mutable_cf_options.disable_auto_compactions);
       internal_stats_->AddCFStats(InternalStats::MEMTABLE_LIMIT_DELAYS, 1);
+      write_stall_start_time_=ioptions_.clock->NowMicros();
+      write_stall_cause_=write_stall_cause;
+      write_stall_condition_=write_stall_condition;
       ROCKS_LOG_WARN(
           ioptions_.logger,
           "[%s] Stalling writes because we have %d immutable memtables "
@@ -1031,6 +1082,9 @@ WriteStallCondition ColumnFamilyData::RecalculateWriteStallConditions(
           SetupDelay(write_controller, compaction_needed_bytes,
                      prev_compaction_needed_bytes_, was_stopped || near_stop,
                      mutable_cf_options.disable_auto_compactions);
+        write_stall_start_time_=ioptions_.clock->NowMicros();
+        write_stall_cause_=write_stall_cause;
+        write_stall_condition_=write_stall_condition;
       internal_stats_->AddCFStats(InternalStats::L0_FILE_COUNT_LIMIT_DELAYS, 1);
       if (compaction_picker_->IsLevel0CompactionInProgress()) {
         internal_stats_->AddCFStats(
@@ -1060,6 +1114,9 @@ WriteStallCondition ColumnFamilyData::RecalculateWriteStallConditions(
           SetupDelay(write_controller, compaction_needed_bytes,
                      prev_compaction_needed_bytes_, was_stopped || near_stop,
                      mutable_cf_options.disable_auto_compactions);
+      write_stall_start_time_=ioptions_.clock->NowMicros();
+      write_stall_cause_=write_stall_cause;
+      write_stall_condition_=write_stall_condition;
       internal_stats_->AddCFStats(
           InternalStats::PENDING_COMPACTION_BYTES_LIMIT_DELAYS, 1);
       ROCKS_LOG_WARN(

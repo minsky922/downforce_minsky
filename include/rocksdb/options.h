@@ -863,6 +863,7 @@ struct DBOptions {
   // Env::SetBackgroundThreads
   // Default: -1
   int max_background_flushes = -1;
+  bool is_db_bench = false;
 
   // Specify the maximal size of the info log file. If the log file
   // is larger than `max_log_file_size`, a new info log file will

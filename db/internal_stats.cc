@@ -1916,6 +1916,39 @@ void InternalStats::DumpCFStatsWriteStall(std::string* value,
           << " total count\n";
     }
   }
+  
+  str << "Write Stall (time in seconds): ";
+  char time_buf[64];
+  double memtable_delays = cf_stats_value_[MEMTABLE_LIMIT_DELAYS_MICROS] / 1000000.0;
+  double memtable_stops = cf_stats_value_[MEMTABLE_LIMIT_STOPS_MICROS] / 1000000.0;
+  double l0_delays = cf_stats_value_[L0_FILE_COUNT_LIMIT_DELAYS_MICROS] / 1000000.0;
+  double l0_stops = cf_stats_value_[L0_FILE_COUNT_LIMIT_STOPS_MICROS] / 1000000.0;
+  double l0_delays_ongoing = cf_stats_value_[L0_FILE_COUNT_LIMIT_DELAYS_WITH_ONGOING_COMPACTION_MICROS] / 1000000.0;
+  double l0_stops_ongoing = cf_stats_value_[L0_FILE_COUNT_LIMIT_STOPS_WITH_ONGOING_COMPACTION_MICROS] / 1000000.0;
+  double pending_delays = cf_stats_value_[PENDING_COMPACTION_BYTES_LIMIT_DELAYS_MICROS] / 1000000.0;
+  double pending_stops = cf_stats_value_[PENDING_COMPACTION_BYTES_LIMIT_STOPS_MICROS] / 1000000.0;
+  double total_stall_time = memtable_delays + memtable_stops + l0_delays + l0_stops +
+                           l0_delays_ongoing + l0_stops_ongoing + pending_delays + pending_stops;
+
+  snprintf(time_buf, sizeof(time_buf), "%.3f", memtable_delays);
+  str << "memtable-limit-delays: " << time_buf << ", ";
+  snprintf(time_buf, sizeof(time_buf), "%.3f", memtable_stops);
+  str << "memtable-limit-stops: " << time_buf << ", ";
+  snprintf(time_buf, sizeof(time_buf), "%.3f", l0_delays);
+  str << "l0-file-count-limit-delays: " << time_buf << ", ";
+  snprintf(time_buf, sizeof(time_buf), "%.3f", l0_stops);
+  str << "l0-file-count-limit-stops: " << time_buf << ", ";
+  snprintf(time_buf, sizeof(time_buf), "%.3f", l0_delays_ongoing);
+  str << "l0-file-count-limit-delays-with-ongoing-compaction: " << time_buf << ", ";
+  snprintf(time_buf, sizeof(time_buf), "%.3f", l0_stops_ongoing);
+  str << "l0-file-count-limit-stops-with-ongoing-compaction: " << time_buf << ", ";
+  snprintf(time_buf, sizeof(time_buf), "%.3f", pending_delays);
+  str << "pending-compaction-bytes-delays: " << time_buf << ", ";
+  snprintf(time_buf, sizeof(time_buf), "%.3f", pending_stops);
+  str << "pending-compaction-bytes-stops: " << time_buf << ", ";
+  snprintf(time_buf, sizeof(time_buf), "%.3f", total_stall_time);
+  str << "total: " << time_buf << "\n";
+
   *value = str.str();
 }
 

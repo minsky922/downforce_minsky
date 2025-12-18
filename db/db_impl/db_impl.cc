@@ -749,7 +749,13 @@ DBImpl::~DBImpl() {
   ThreadStatus::OperationType cur_op_type =
       ThreadStatusUtil::GetThreadOperation();
   ThreadStatusUtil::SetThreadOperation(ThreadStatus::OperationType::OP_UNKNOWN);
-
+  std::string stats;
+  if (immutable_db_options_.is_db_bench == false) {
+    GetProperty("rocksdb.stats", &stats);
+  }
+  printf("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n");
+  printf("%s\n", stats.c_str());
+  printf("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n");
   // TODO: remove this.
   init_logger_creation_s_.PermitUncheckedError();
 

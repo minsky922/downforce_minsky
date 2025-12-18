@@ -510,6 +510,7 @@ class ColumnFamilyData {
   // compaction, adding new memtable and/or recalculation of compaction score.
   WriteStallCondition RecalculateWriteStallConditions(
       const MutableCFOptions& mutable_cf_options);
+      void RecordWriteStallTime(uint64_t elapsed_micros);
 
   void set_initialized() { initialized_.store(true); }
 
@@ -663,6 +664,10 @@ class ColumnFamilyData {
   ColumnFamilySet* column_family_set_;
 
   std::unique_ptr<WriteControllerToken> write_controller_token_;
+  // Track write stall start time and cause for duration measurement
+  uint64_t write_stall_start_time_;
+  WriteStallCause write_stall_cause_;
+  WriteStallCondition write_stall_condition_;
 
   // If true --> this ColumnFamily is currently present in DBImpl::flush_queue_
   bool queued_for_flush_;

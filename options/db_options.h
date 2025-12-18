@@ -108,6 +108,8 @@ struct ImmutableDBOptions {
   Temperature metadata_write_temperature;
   Temperature wal_write_temperature;
 
+  bool is_db_bench;
+
   // Beginning convenience/helper objects that are not part of the base
   // DBOptions
   std::shared_ptr<FileSystem> fs;
@@ -115,6 +117,7 @@ struct ImmutableDBOptions {
   Statistics* stats;
   Logger* logger;
   // End of convenience/helper objects.
+
 
   bool IsWalDirSameAsDBPath() const;
   bool IsWalDirSameAsDBPath(const std::string& path) const;
